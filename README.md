@@ -6,6 +6,8 @@ Dashboard Codex gồm Accounts, Quota Tracker, Scheduler. Một Node service duy
 
 `https://quota.chillix.me` dùng Cloudflare DNS ở chế độ **DNS only**. Router chuyển TCP 80/443 đến Nginx Proxy Manager (NPM). NPM kết thúc TLS và chuyển HTTP đến `quota-pilot:8788` qua Docker network `chillix-proxy`. Cổng 8788 chỉ dùng trong Docker.
 
+Các bước trong Docker build dùng DNS của Ubuntu qua `build.network: host`.
+
 ### Cài mới
 
 Trên Ubuntu cần Docker Engine, Compose v2, Git, Make và NPM đã tham gia `chillix-proxy`. Sau khi clone repo, chạy từ thư mục dự án:
