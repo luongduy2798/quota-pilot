@@ -53,6 +53,8 @@ Lệnh cuối phải trả `{"ok":true}`. Trong NPM, thêm **Proxy Host** cho `q
 
 `make pull` cập nhật Git bằng `--ff-only` rồi gọi `make upgrade`. `make up`, `make run` và `make upgrade` build app và chờ healthcheck. Dùng `make ps` để xem trạng thái, `make logs` để xem log, `make restart` để khởi động lại và `make down` để dừng stack. Dữ liệu nằm trong volume `quota-pilot-data`.
 
+Log Docker xoay vòng ở 10 MB mỗi file và giữ tối đa 3 file. Compose áp dụng giới hạn khi tạo lại container.
+
 ### Sao lưu SQLite
 
 Tạo bản sao SQLite và `.env` trong thư mục riêng ngoài repo. `ENCRYPTION_KEY` trong `.env` cần thiết để đọc credential khi khôi phục.
