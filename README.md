@@ -30,7 +30,12 @@ Lệnh cuối phải trả `{"ok":true}`. Trong NPM, thêm **Proxy Host** cho `q
 
 ### Chuyển từ Cloudflare Tunnel
 
-1. **Trước khi cập nhật repo**, ghi lại phiên bản bằng `git rev-parse HEAD`, lưu bản ghi DNS hiện tại (target, proxy và TTL), mapping tunnel và cấu hình connector. Sao lưu SQLite và `.env` theo mục bên dưới. Trong cùng phiên shell, lưu ID connector bằng `OLD_CONNECTOR=$(docker compose --profile tunnel ps -q cloudflared)` và kiểm tra giá trị có đúng một container. Nếu hostname đang được bảo vệ bằng Cloudflare Access hoặc chính sách tại edge, thiết lập kiểm soát tương đương trước khi mở đường trực tiếp.
+1. **Trước khi cập nhật repo**, ghi lại phiên bản bằng `git rev-parse HEAD`, lưu bản ghi DNS hiện tại (target, proxy và TTL), mapping tunnel và cấu hình connector. Sao lưu SQLite và `.env` theo mục bên dưới. Trong cùng phiên shell, tìm connector đang chạy bằng nhãn Docker. Kết quả trống nghĩa là có thể bỏ qua bước dừng connector. Nếu có kết quả, xác nhận đúng một container của Quota Pilot trước khi dừng. Nếu hostname đang được bảo vệ bằng Cloudflare Access hoặc chính sách tại edge, thiết lập kiểm soát tương đương trước khi mở đường trực tiếp.
+
+   ```sh
+   OLD_CONNECTOR=$(docker ps -q --filter label=com.docker.compose.project=quota-pilot --filter label=com.docker.compose.service=cloudflared)
+   printf 'Connector cũ: %s\n' "${OLD_CONNECTOR:-không có container đang chạy}"
+   ```
 2. Cập nhật repo trong **cùng thư mục, cùng Compose project** để dùng lại volume hiện tại. Trong `.env`, bỏ dòng cũ `COMPOSE_PROFILES=tunnel`, điền `TRUSTED_PROXY_IP` và giữ nguyên các khóa. Chạy `docker compose config --quiet` và `make up`. Connector cũ vẫn dùng mạng mặc định của project. Trong giai đoạn này, giữ connector chạy và tránh `--remove-orphans`, `COMPOSE_REMOVE_ORPHANS=1` hoặc `down -v`.
 3. Tạo Proxy Host như trên. Kiểm tra upstream từ NPM bằng lệnh `docker exec` phía trên. Để xác minh HTTPS **trước** khi chuyển DNS, dùng chứng chỉ sẵn có cho hostname hoặc cấp bằng DNS challenge, rồi chạy trên LAN:
 
@@ -40,7 +45,7 @@ Lệnh cuối phải trả `{"ok":true}`. Trong NPM, thêm **Proxy Host** cho `q
 
    Nếu dùng HTTP challenge, chuyển DNS sau khi upstream hoạt động rồi cấp chứng chỉ và bật Force SSL. Có thể gián đoạn trong lúc đổi DNS và cấp chứng chỉ.
 
-4. Chuyển riêng CNAME `quota` sang `ssh.chillix.me` ở chế độ **DNS only**. Từ ngoài mạng nhà, kiểm tra `dig +short quota.chillix.me CNAME` và `curl -4fsS https://quota.chillix.me/healthz`. Mở dashboard, đăng nhập, kiểm tra danh sách tài khoản và lịch đã lưu. Sau khi xác nhận lưu lượng đi qua NPM và ứng dụng hoạt động, dừng riêng connector cũ bằng `docker stop "$OLD_CONNECTOR"`. Giữ container và credential trong thời gian theo dõi.
+4. Chuyển riêng CNAME `quota` sang `ssh.chillix.me` ở chế độ **DNS only**. Từ ngoài mạng nhà, kiểm tra `dig +short quota.chillix.me CNAME` và `curl -4fsS https://quota.chillix.me/healthz`. Mở dashboard, đăng nhập, kiểm tra danh sách tài khoản và lịch đã lưu. Sau khi xác nhận lưu lượng đi qua NPM và ứng dụng hoạt động, nếu đã tìm thấy connector đang chạy ở bước 1, dừng riêng container đó bằng `docker stop "$OLD_CONNECTOR"`. Giữ container và credential trong thời gian theo dõi.
 
 **Rollback:** Khởi động lại connector đã lưu bằng `docker start "$OLD_CONNECTOR"` nếu đã dừng. Khi connector sẵn sàng, khôi phục đúng bản ghi DNS trước đó và kiểm tra HTTPS từ ngoài mạng nhà. Nếu cần quay lại cấu hình app, triển khai phiên bản Git đã ghi với cùng Compose project, `.env` và volume SQLite.
 
