@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { AppError, type Env, later, now, query, run } from "./types";
 
 export function b64(bytes: Uint8Array) {
@@ -149,10 +150,19 @@ export function csrfCheck(request: Request, current: Session) {
 export function sessionCookie(token: string, env: Env, expired = false) {
   return `qp_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${expired ? 0 : 43200}${env.APP_ORIGIN.startsWith("https:") ? "; Secure" : ""}`;
 }
-export async function login(request: Request, env: Env, password: string) {
-  const id = await digest(
-    (request.headers.get("CF-Connecting-IP") || "local") + env.SESSION_SECRET,
-  );
+export async function login(
+  request: Request,
+  env: Env,
+  password: string,
+  remoteAddress?: string,
+) {
+  const peer = remoteAddress?.replace(/^::ffff:(?=\d+\.)/i, "");
+  const forwarded = request.headers.get("X-Real-IP");
+  const clientIp =
+    peer && peer === env.TRUSTED_PROXY_IP && forwarded && isIP(forwarded)
+      ? forwarded
+      : peer || "local";
+  const id = await digest(clientIp + env.SESSION_SECRET);
   const limit = await query<{ attempts: number; expires_at: string }>(
     env,
     "SELECT * FROM login_limits WHERE id=?",

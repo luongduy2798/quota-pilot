@@ -25,6 +25,7 @@ import {
   beginOAuth,
   credentials,
   deleteAccounts,
+  exportCodexAccount,
   finishOAuth,
   import9RouterAccounts,
   import9RouterDatabase,
@@ -98,6 +99,7 @@ async function route(
       request,
       env,
       textField(body.password, "password", 500),
+      context.remoteAddress,
     );
     return json({ csrf: result.csrf }, 200, {
       "Set-Cookie": sessionCookie(result.token, env),
@@ -185,7 +187,7 @@ async function route(
       );
   }
   const accountRoute = path.match(
-    /^\/api\/accounts\/([a-zA-Z0-9-]+)(?:\/(test|refresh))?$/,
+    /^\/api\/accounts\/([a-zA-Z0-9-]+)(?:\/(test|refresh|export))?$/,
   );
   if (accountRoute) {
     const value = await account(env, accountRoute[1]);
@@ -206,6 +208,8 @@ async function route(
     }
     if (accountRoute[2] === "test" && method === "POST")
       return json(await testAccount(env, value));
+    if (accountRoute[2] === "export" && method === "POST")
+      return json(await exportCodexAccount(env, value));
     if (accountRoute[2] === "refresh" && method === "POST") {
       if (value.kind !== "oauth") throw new AppError("oauth_account_required");
       if (

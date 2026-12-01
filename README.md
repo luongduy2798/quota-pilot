@@ -1,66 +1,63 @@
 # Quota Pilot
 
-Dashboard Codex gồm Accounts, Quota Tracker, Scheduler. Một Node service duy nhất: SQLite file, scheduler chạy trong process, gọi trực tiếp `auth.openai.com` và `chatgpt.com`. Docker là cách chạy local và production.
+Dashboard Codex gồm Accounts, Quota Tracker, Scheduler. Một Node service duy nhất quản lý SQLite, chạy scheduler và gọi trực tiếp `auth.openai.com` và `chatgpt.com`. Production chạy bằng Docker Compose, môi trường phát triển chạy bằng Node.
 
 ## Ubuntu / Docker
 
-Cùng mô hình triển khai với Viora: SSH qua Tailscale để quản trị; Docker Compose chạy app và Cloudflare Tunnel phục vụ `https://quota.chillix.me`. Tunnel chuyển request thẳng đến `quota-pilot:8788`; Node phục vụ cả giao diện và API. HTTPS do Cloudflare xử lý, không cần mở cổng router hay thêm Caddy.
-
-Ubuntu cần Docker Engine, Compose v2, Git, Make và CLI `cloudflared` (dùng các công cụ đã cài cho Viora nếu cùng server). Không cần Node/npm trên host. Image dùng Node 24.16 vì chức năng import SQLite cần `DatabaseSync.deserialize()`.
+`https://quota.chillix.me` dùng Cloudflare DNS ở chế độ **DNS only**. Router chuyển TCP 80/443 đến Nginx Proxy Manager (NPM). NPM kết thúc TLS và chuyển HTTP đến `quota-pilot:8788` qua Docker network `chillix-proxy`. Cổng 8788 chỉ dùng trong Docker.
 
 ### Cài mới
 
-SSH vào Ubuntu, clone repository rồi tạo cấu hình:
+Trên Ubuntu cần Docker Engine, Compose v2, Git, Make và NPM đã tham gia `chillix-proxy`. Sau khi clone repo, chạy từ thư mục dự án:
 
 ```sh
-ssh <USER>@<IP_TAILSCALE>
-git clone <REPOSITORY_URL> quota-pilot
-cd quota-pilot
+docker network inspect chillix-proxy --format '{{.Name}}'
 make setup
+docker inspect --format '{{(index .NetworkSettings.Networks "chillix-proxy").IPAddress}}' nginx-proxy-manager
 ```
 
-`make setup` tạo `.env` quyền `0600` với mật khẩu admin đã băm, key, session secret, origin `https://quota.chillix.me` và UID/GID của người chạy. Lệnh giữ `.env` hiện có và chuẩn bị `deploy/cloudflared.yml` từ mẫu nếu thiếu. Profile `tunnel` bật mặc định. Đặt `COMPOSE_PROFILES=` trong `.env` để chỉ chạy local. Giữ `CODEX_REDIRECT_URI=http://localhost:1455/auth/callback`.
+Điền IP container NPM vừa in vào `TRUSTED_PROXY_IP` trong `.env`. NPM phải ghi đè `X-Real-IP` bằng `$remote_addr` của kết nối đến. App chỉ dùng header này để giới hạn đăng nhập khi IP socket khớp IP NPM. Nếu để trống, mọi lượt đăng nhập qua NPM dùng chung giới hạn theo IP proxy. Nếu NPM đổi IP, cập nhật `.env` rồi chạy `make up`.
 
-Tạo tunnel riêng cho Quota Pilot:
-
-```sh
-cloudflared tunnel login
-cloudflared tunnel create quota-pilot
-```
-
-Mở URL đăng nhập được in ra bằng trình duyệt trên máy cá nhân, chọn zone `chillix.me`. Trỏ DNS vào tunnel vừa tạo rồi khởi động:
+`make setup` giữ nguyên `.env` đã có. Khi cài mới, lệnh tạo file quyền `0600` với `APP_ORIGIN=https://quota.chillix.me`, mật khẩu admin đã băm và các khóa riêng. Giữ `CODEX_REDIRECT_URI=http://localhost:1455/auth/callback` cho OAuth Relay trên máy người dùng.
 
 ```sh
-cloudflared tunnel route dns quota-pilot quota.chillix.me
+docker compose config --quiet
 make up
+docker exec nginx-proxy-manager curl -fsS http://quota-pilot:8788/healthz
 ```
 
-Nếu `quota.chillix.me` đang có bản ghi DNS cũ, thay riêng bản ghi đó để trỏ tunnel mới; không sửa root `chillix.me` hay hostname của Viora. Tunnel và credential riêng của Quota Pilot không dùng chung với Viora. Credential và cấu hình tunnel được loại khỏi Git và Docker build context.
+Lệnh cuối phải trả `{"ok":true}`. Trong NPM, thêm **Proxy Host** cho `quota.chillix.me` với scheme `http`, hostname `quota-pilot`, port `8788`. Trên Cloudflare DNS, cấu hình CNAME `quota` trỏ đến `ssh.chillix.me`, **DNS only**, TTL Auto. Trong NPM, cấp chứng chỉ Let's Encrypt cho `quota.chillix.me`, sau đó bật **Force SSL**.
 
-Mở `https://quota.chillix.me`; kiểm tra service bằng `https://quota.chillix.me/healthz`. Extension OAuth cài trên Chrome máy cá nhân, Ubuntu không cần trình duyệt.
+### Chuyển từ Cloudflare Tunnel
 
-### Cập nhật và logs
+1. **Trước khi cập nhật repo**, ghi lại phiên bản bằng `git rev-parse HEAD`, lưu bản ghi DNS hiện tại (target, proxy và TTL), mapping tunnel và cấu hình connector. Sao lưu SQLite và `.env` theo mục bên dưới. Trong cùng phiên shell, lưu ID connector bằng `OLD_CONNECTOR=$(docker compose --profile tunnel ps -q cloudflared)` và kiểm tra giá trị có đúng một container. Nếu hostname đang được bảo vệ bằng Cloudflare Access hoặc chính sách tại edge, thiết lập kiểm soát tương đương trước khi mở đường trực tiếp.
+2. Cập nhật repo trong **cùng thư mục, cùng Compose project** để dùng lại volume hiện tại. Trong `.env`, bỏ dòng cũ `COMPOSE_PROFILES=tunnel`, điền `TRUSTED_PROXY_IP` và giữ nguyên các khóa. Chạy `docker compose config --quiet` và `make up`. Connector cũ vẫn dùng mạng mặc định của project. Trong giai đoạn này, giữ connector chạy và tránh `--remove-orphans`, `COMPOSE_REMOVE_ORPHANS=1` hoặc `down -v`.
+3. Tạo Proxy Host như trên. Kiểm tra upstream từ NPM bằng lệnh `docker exec` phía trên. Để xác minh HTTPS **trước** khi chuyển DNS, dùng chứng chỉ sẵn có cho hostname hoặc cấp bằng DNS challenge, rồi chạy trên LAN:
 
-```sh
-cd quota-pilot
-make pull
-make ps
-```
+   ```sh
+   curl -fsS --resolve quota.chillix.me:443:192.168.88.3 https://quota.chillix.me/healthz
+   ```
 
-`make pull` cập nhật Git bằng `--ff-only` rồi gọi `make upgrade`. `make upgrade` triển khai code đang có và tạo lại connector nếu profile `tunnel` đang bật. `make run` là bí danh của `make up`. Dùng `make build` để chỉ build, `make logs` để xem log, `make restart` để khởi động lại container và `make down` để dừng stack. Dữ liệu SQLite nằm trong volume `quota-pilot-data`. Giữ `.env`, nhất là `ENCRYPTION_KEY`. Cổng host bind `127.0.0.1:8788`.
+   Nếu dùng HTTP challenge, chuyển DNS sau khi upstream hoạt động rồi cấp chứng chỉ và bật Force SSL. Có thể gián đoạn trong lúc đổi DNS và cấp chứng chỉ.
 
-`make up` và `make upgrade` chờ `/healthz` rồi gọi `make tunnel` khi profile `tunnel` đang bật. `make tunnel` có thể chạy riêng khi app đã chạy. Lần đầu, lệnh điền UUID của `quota-pilot` vào cấu hình từ mẫu. Khi thiếu credential hoặc Cloudflare báo `Invalid tunnel secret`, lệnh lấy lại credential cho UUID đã xác nhận và tạo lại riêng `cloudflared`. Dùng cùng user đã chạy `make setup` và đã đăng nhập CLI Cloudflare trên Ubuntu.
+4. Chuyển riêng CNAME `quota` sang `ssh.chillix.me` ở chế độ **DNS only**. Từ ngoài mạng nhà, kiểm tra `dig +short quota.chillix.me CNAME` và `curl -4fsS https://quota.chillix.me/healthz`. Mở dashboard, đăng nhập, kiểm tra danh sách tài khoản và lịch đã lưu. Sau khi xác nhận lưu lượng đi qua NPM và ứng dụng hoạt động, dừng riêng connector cũ bằng `docker stop "$OLD_CONNECTOR"`. Giữ container và credential trong thời gian theo dõi.
+
+**Rollback:** Khởi động lại connector đã lưu bằng `docker start "$OLD_CONNECTOR"` nếu đã dừng. Khi connector sẵn sàng, khôi phục đúng bản ghi DNS trước đó và kiểm tra HTTPS từ ngoài mạng nhà. Nếu cần quay lại cấu hình app, triển khai phiên bản Git đã ghi với cùng Compose project, `.env` và volume SQLite.
+
+### Cập nhật và vận hành
+
+`make pull` cập nhật Git bằng `--ff-only` rồi gọi `make upgrade`. `make up`, `make run` và `make upgrade` build app và chờ healthcheck. Dùng `make ps` để xem trạng thái, `make logs` để xem log, `make restart` để khởi động lại và `make down` để dừng stack. Dữ liệu nằm trong volume `quota-pilot-data`.
 
 ### Sao lưu SQLite
 
-Backup online bằng API SQLite có sẵn, không cần `sqlite3` CLI:
+Tạo bản sao SQLite và `.env` trong thư mục riêng ngoài repo. `ENCRYPTION_KEY` trong `.env` cần thiết để đọc credential khi khôi phục.
 
 ```sh
+backup_dir=$(mktemp -d "$HOME/quota-pilot-backup.XXXXXXXX")
+cp .env "$backup_dir/.env"
 docker compose exec quota-pilot node --input-type=module -e 'import { DatabaseSync, backup } from "node:sqlite"; const db = new DatabaseSync("/data/quota-pilot.sqlite"); try { await backup(db, "/data/quota-pilot.backup.sqlite"); } finally { db.close(); }'
-docker compose cp quota-pilot:/data/quota-pilot.backup.sqlite ./quota-pilot.backup.sqlite
+docker compose cp quota-pilot:/data/quota-pilot.backup.sqlite "$backup_dir/quota-pilot.sqlite"
 ```
-
-Sao lưu cả `.env` vào nơi riêng tư; thiếu key gốc sẽ không giải mã được credential trong database.
 
 ## Local development
 

@@ -2,6 +2,7 @@ export interface Env {
   database: Database;
   assets: StaticAssets;
   APP_ORIGIN: string;
+  TRUSTED_PROXY_IP?: string;
   ADMIN_PASSWORD_HASH: string;
   ENCRYPTION_KEY: string;
   SESSION_SECRET: string;
@@ -26,6 +27,7 @@ export interface StaticAssets {
   fetch(request: Request): Promise<Response>;
 }
 export interface RequestContext {
+  remoteAddress?: string;
   waitUntil(promise: Promise<unknown>): void;
 }
 export type OAuthProvider = "codex";
@@ -33,6 +35,8 @@ export type Provider = "codex" | "openai-compatible" | "anthropic-compatible";
 export interface Secret {
   accessToken?: string;
   refreshToken?: string;
+  idToken?: string;
+  email?: string;
   expiresAt?: string;
   accountId?: string;
   apiKey?: string;

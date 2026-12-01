@@ -29,6 +29,7 @@ import {
   exchange,
   fetchQuota,
   identity,
+  oauthClaims,
   oauthProvider,
   oauthSubject,
   PROVIDERS,
@@ -123,6 +124,18 @@ export function publicAccount(value: Account, _env: Env) {
         ? PROVIDERS[provider as OAuthProvider].models
         : config.models,
   };
+}
+export async function exportCodexAccount(env: Env, value: Account) {
+  if (value.kind !== "oauth" || value.provider !== "codex")
+    throw new AppError("codex_oauth_account_required");
+  const secret = await decrypt<Secret>(value.secret, env, `account:${value.id}`);
+  const { accessToken, refreshToken, idToken } = secret;
+  if (!accessToken || !refreshToken || !idToken)
+    throw new AppError("export_reconnect_required", 409);
+  const email = oauthClaims(idToken)?.email || secret.email;
+  if (typeof email !== "string" || !email)
+    throw new AppError("export_reconnect_required", 409);
+  return { accessToken, refreshToken, idToken, email };
 }
 export async function credentials(
   env: Env,
@@ -486,9 +499,12 @@ export async function import9RouterAccounts(env: Env, values: unknown) {
       skipped++;
       continue;
     }
+    const email = source.email || data.email;
     const secret: Secret = {
       accessToken: data.accessToken,
       refreshToken: data.refreshToken,
+      idToken: typeof data.idToken === "string" ? data.idToken : undefined,
+      email: typeof email === "string" ? email : undefined,
       expiresAt:
         typeof data.expiresAt === "string" ? data.expiresAt : undefined,
       ...(providerAccountId ? { accountId: providerAccountId } : {}),
@@ -541,6 +557,7 @@ export function import9RouterDatabase(bytes: Uint8Array) {
       .map((row: any) => ({
         provider: row.provider,
         name: row.name || row.email || `${row.provider} account`,
+        email: row.email,
         data: JSON.parse(row.data),
       }));
     if (accounts.length > 500) throw new AppError("invalid_import", 413);

@@ -100,7 +100,10 @@ async function handle(
     body,
     ...(body ? { duplex: "half" } : {}),
   } as RequestInit);
-  const webResponse = await handleRequest(webRequest, env, context);
+  const webResponse = await handleRequest(webRequest, env, {
+    ...context,
+    remoteAddress: request.socket.remoteAddress,
+  });
   response.writeHead(
     webResponse.status,
     Object.fromEntries(webResponse.headers),

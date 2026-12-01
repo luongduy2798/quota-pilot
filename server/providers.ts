@@ -140,6 +140,11 @@ export function tokenSecret(data: any, previous?: Secret): Secret {
   return {
     accessToken: data.access_token,
     refreshToken: data.refresh_token || previous?.refreshToken,
+    idToken:
+      typeof data.id_token === "string" && data.id_token
+        ? data.id_token
+        : previous?.idToken,
+    ...(previous?.email ? { email: previous.email } : {}),
     expiresAt: new Date(Date.now() + data.expires_in * 1000).toISOString(),
     accountId: previous?.accountId,
   };
@@ -174,10 +179,10 @@ export async function refresh(
   }
   return tokenSecret(await providerJSON(response), secret);
 }
-function claims(token: string) {
+export function oauthClaims(token: string) {
   try {
-    const part = token.split(".")[1].replaceAll("-", "+").replaceAll("_", "/");
-    return JSON.parse(atob(part));
+    const payload = Buffer.from(token.split(".")[1], "base64url");
+    return JSON.parse(payload.toString("utf8"));
   } catch {
     throw new AppError("oauth_identity_unavailable", 502);
   }
@@ -186,7 +191,7 @@ export function oauthSubject(data: {
   id_token?: string;
   access_token?: string;
 }) {
-  const subject = claims(data.id_token || data.access_token || "").sub;
+  const subject = oauthClaims(data.id_token || data.access_token || "").sub;
   if (typeof subject !== "string" || !subject)
     throw new AppError("oauth_identity_unavailable", 502);
   return subject;
@@ -199,7 +204,7 @@ export async function identity(
   _env?: Env,
 ) {
   // Tokens originate directly from the fixed TLS token endpoint, never browser input.
-  const payload = claims(data.id_token || data.access_token),
+  const payload = oauthClaims(data.id_token || data.access_token),
     auth = payload["https://api.openai.com/auth"] || {};
   const account = auth.chatgpt_account_id || payload.account_id;
   if (

@@ -328,6 +328,34 @@ function App() {
       setBusy(false);
     }
   }
+  async function downloadCodexAccount(id: string) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const tokens = await api(`/accounts/${id}/export`, "POST");
+      const file = new Blob([JSON.stringify(tokens, null, 2)], {
+        type: "application/json",
+      });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(file);
+      link.download = `codex-${id}.json`;
+      try {
+        link.click();
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      }
+    } catch (err) {
+      const { message } = err as Error;
+      setError(
+        message === "export_reconnect_required"
+          ? "Tài khoản thiếu thông tin để xuất JSON. Chọn Reconnect rồi xuất lại."
+          : message,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   async function import9RouterFile(file: File) {
     if (file.size > 25 * 1024 * 1024) {
       setError("File DB vượt quá giới hạn 25 MB.");
@@ -357,6 +385,7 @@ function App() {
                 {
                   provider: row.provider,
                   name: row.name || row.email || `${row.provider} account`,
+                  email: row.email || data.email,
                   data: {
                     accessToken: data.accessToken,
                     refreshToken: data.refreshToken,
@@ -722,6 +751,15 @@ function App() {
               }
             >
               ↻
+            </IconButton>
+          )}
+          {a.kind === "oauth" && a.provider === "codex" && (
+            <IconButton
+              label="Xuất JSON"
+              disabled={busy}
+              onClick={() => downloadCodexAccount(a.id)}
+            >
+              ↓
             </IconButton>
           )}
           <IconButton

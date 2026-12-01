@@ -6,7 +6,7 @@ import { nextOccurrence } from "../server/time";
 import { readFile } from "node:fs/promises";
 import { pbkdf2Sync, randomBytes } from "node:crypto";
 import { handleRequest } from "../server/index";
-import { decrypt, encrypt } from "../server/security";
+import { decrypt, digest, encrypt } from "../server/security";
 import { account, credentials } from "../server/accounts";
 import { SQLiteDatabase } from "../server/node-db";
 
@@ -147,6 +147,47 @@ test("occurrence more than five minutes late is recorded missed without inferenc
     rows.results.map((r) => r.status),
     ["missed"],
   );
+});
+
+test("login rate limit uses X-Real-IP only from the configured proxy", async () => {
+  const app: Env = {
+    ...env,
+    APP_ORIGIN: "https://quota.example",
+    ENCRYPTION_KEY: "unused",
+    ADMIN_PASSWORD_HASH: "hmac1:c2FsdA:AA",
+    SESSION_SECRET: "proxy-test",
+    TRUSTED_PROXY_IP: "192.0.2.10",
+  };
+  const limited = "198.51.100.21";
+  await database.prepare("INSERT INTO login_limits VALUES (?,8,?)")
+    .bind(await digest(limited + app.SESSION_SECRET), new Date(Date.now() + 900000).toISOString())
+    .run();
+  const attempt = async (remoteAddress: string, realIp: string) => {
+    const response = await handleRequest(
+      new Request(app.APP_ORIGIN + "/api/login", {
+        method: "POST",
+        headers: {
+          Origin: app.APP_ORIGIN,
+          "Content-Type": "application/json",
+          "X-Real-IP": realIp,
+          "CF-Connecting-IP": "203.0.113.5",
+        },
+        body: JSON.stringify({ password: "wrong" }),
+      }),
+      app,
+      { remoteAddress, waitUntil() {} },
+    );
+    return response.status;
+  };
+  assert.equal(await attempt("::ffff:192.0.2.10", limited), 429);
+  assert.equal(await attempt("192.0.2.10", "198.51.100.22"), 401);
+  assert.equal(await attempt(limited, "198.51.100.22"), 429);
+  assert.equal(await attempt("198.51.100.22", limited), 401);
+  await attempt("192.0.2.10", "198.51.100.21, 198.51.100.22");
+  const proxyLimit = await database.prepare("SELECT attempts FROM login_limits WHERE id=?")
+    .bind(await digest(app.TRUSTED_PROXY_IP! + app.SESSION_SECRET))
+    .first<{ attempts: number }>();
+  assert.equal(proxyLimit?.attempts, 1);
 });
 
 test("authenticated API keeps provider secrets private and enforces origin, CSRF and OAuth allowlist", async () => {
@@ -348,7 +389,7 @@ test("authenticated API keeps provider secrets private and enforces origin, CSRF
     return Response.json({
       access_token: "oauth-access",
       refresh_token: "oauth-refresh",
-      id_token: idToken,
+      ...(contentType !== "application/json" ? { id_token: idToken } : {}),
       expires_in: 3600,
     });
   };
@@ -396,6 +437,23 @@ test("authenticated API keeps provider secrets private and enforces origin, CSRF
       true,
     );
     assert.equal(refreshed.accessToken, "oauth-access");
+    const exportPath = `/accounts/${createdOAuth.accountId}/export`;
+    assert.equal((await request(exportPath, "POST")).status, 401);
+    assert.equal((await request(exportPath, "POST", {}, cookie)).status, 403);
+    const exported = await request(exportPath, "POST", {}, cookie, csrf);
+    assert.equal(exported.status, 200);
+    assert.equal(exported.headers.get("Cache-Control"), "no-store");
+    assert.deepEqual(await exported.json(), {
+      accessToken: "oauth-access",
+      refreshToken: "oauth-refresh",
+      idToken,
+      email: "codex@example.test",
+    });
+    const legacy = await request(
+      "/accounts/codex-scheduler/export", "POST", {}, cookie, csrf,
+    );
+    assert.equal(legacy.status, 409);
+    assert.deepEqual(await legacy.json(), { error: "export_reconnect_required" });
     assert.equal(
       (tokenBodies[2] as Record<string, unknown>).refresh_token,
       "oauth-refresh",
